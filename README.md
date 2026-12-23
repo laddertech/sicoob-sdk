@@ -846,14 +846,18 @@ async with AsyncSicoob(
         'codigos_retry': [500, 502, 503, 504, 429],  # Códigos HTTP para retry
     }
 ) as client:
-    # Todas as operações usarão retry automático
-    resultado = await client.cobranca.boleto.emitir_boleto(dados)
+    # Só as consultas (GET) usam o retry automático
+    resultado = await client.cobranca.boleto.consultar_boleto(...)
 ```
 
 **Comportamento:**
 - **Exponential backoff**: 1s, 2s, 4s, 8s... (com jitter de ±25%)
 - **Códigos padrão para retry**: 500, 502, 503, 504, 429
-- **Sem retry por padrão**: Para manter compatibilidade, configure `max_tentativas > 1`
+- **Só consultas**: emissão, baixa, alteração e transferência saem **uma vez só**,
+  nos dois clientes (síncrono e assíncrono). Uma falha não prova que o banco não
+  processou o pedido, e repetir pode duplicar o boleto. Sem resposta
+  (`code` `None`) ou com erro 5xx, consulte antes de emitir de novo.
+- **Padrão**: 3 tentativas; use `max_tentativas: 1` para desligar
 
 **Quando usar:**
 - ✅ Erros transitórios de servidor (500, 503)
@@ -864,10 +868,12 @@ async with AsyncSicoob(
 **Exemplo com e sem retry:**
 
 ```python
-# Sem retry (comportamento padrão)
-async with AsyncSicoob(client_id="...") as client:
+# Sem retry
+async with AsyncSicoob(
+    client_id="...", retry_config={'max_tentativas': 1}
+) as client:
     # Falha imediatamente em erro 503
-    resultado = await client.cobranca.boleto.emitir_boleto(dados)
+    resultado = await client.cobranca.boleto.consultar_boleto(...)
 
 # Com retry automático
 async with AsyncSicoob(
@@ -875,13 +881,13 @@ async with AsyncSicoob(
     retry_config={'max_tentativas': 3, 'delay_inicial': 0.5}
 ) as client:
     # Tenta 3x com backoff antes de falhar
-    resultado = await client.cobranca.boleto.emitir_boleto(dados)
+    resultado = await client.cobranca.boleto.consultar_boleto(...)
 ```
 
 **Combinando com métodos especializados:**
 
 O retry global é diferente de `emitir_e_verificar_boleto()`:
-- **Retry global**: Retenta em erros de infraestrutura (500, 503, 429)
+- **Retry global**: Retenta consultas em erros de infraestrutura (500, 503, 429)
 - **emitir_e_verificar_boleto()**: Verifica propagação DDA após sucesso
 
 Você pode usar ambos juntos:
@@ -889,7 +895,7 @@ Você pode usar ambos juntos:
 ```python
 async with AsyncSicoob(
     client_id="...",
-    retry_config={'max_tentativas': 3}  # Retry em erros de servidor
+    retry_config={'max_tentativas': 3}  # Retry das consultas
 ) as client:
     # Também verifica propagação DDA
     resultado = await client.cobranca.boleto.emitir_e_verificar_boleto(

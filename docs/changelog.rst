@@ -8,6 +8,34 @@ O formato é baseado em `Keep a Changelog`_ e este projeto segue `Semantic Versi
 .. _Keep a Changelog: https://keepachangelog.com/pt-BR/1.0.0/
 .. _Semantic Versioning: https://semver.org/lang/pt-BR/
 
+[0.4.0] - 2026-12-23
+--------------------
+
+Correções
+~~~~~~~~~
+* **Emissão, baixa, alteração e demais escritas não são mais repetidas
+  automaticamente.** Uma conexão que caía depois de o banco receber o pedido
+  fazia um ``emitir_boleto`` virar até quatro ``POST``, com risco de boleto
+  duplicado. Agora só consultas (``GET``, ``HEAD``, ``OPTIONS``) se repetem, no
+  cliente síncrono e no assíncrono. Quem usa ``RetryConfig`` diretamente pode
+  mudar isso em ``retry_methods``.
+* O tempo limite configurado passa a valer: o ``requests`` ignorava o atributo
+  da sessão, e emissão, consulta, baixa, conta corrente e token podiam esperar
+  para sempre. Boletos usam ``boleto_timeout``, conta corrente
+  ``extrato_timeout`` e o token ``read_timeout``.
+* A resposta de uma emissão com 404 não vai mais para o log (podia conter dados
+  do pagador); fica só o tamanho.
+* ``pytest-asyncio`` deixa de ser dependência de produção.
+
+Migração
+~~~~~~~~
+* Falha de escrita sem resposta do banco agora chega como o erro da operação
+  (ex.: ``BoletoEmissaoError`` com ``code`` ``None``), não mais como
+  ``MaxRetriesExceededError``. Com ``code`` ``None`` ou 5xx o boleto pode ter
+  sido registrado: consulte antes de emitir de novo.
+* ``emitir_com_recovery`` continua recuperando só quando o banco responde 404 ou
+  400 de duplicação; não recupera sozinho uma emissão que ficou sem resposta.
+
 [0.3.0] - 2026-11-13
 --------------------
 

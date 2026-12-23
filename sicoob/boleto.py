@@ -68,6 +68,8 @@ MENSAGENS_DUPLICACAO = [
 class BoletoAPI(APIClientBase):
     """Implementação da API de Boletos do Sicoob"""
 
+    operacao_timeout = 'boleto'
+
     def __init__(self, oauth_client: Any, session: requests.Session) -> None:
         """Inicializa a API de boletos.
 
@@ -335,7 +337,10 @@ class BoletoAPI(APIClientBase):
         Raises:
             ValidationError: Em caso de dados inválidos
             MultipleValidationError: Em caso de múltiplos erros de validação
-            BoletoEmissaoError: Em caso de falha na requisição com status 400, 406 ou 500
+            BoletoEmissaoError: Em caso de falha na requisição. A emissão sai uma
+                vez só, sem repetição automática. ``code`` ``None`` (sem
+                resposta do banco) ou 5xx não garante que o boleto não foi
+                registrado: consulte antes de emitir de novo.
         """
         # Valida dados de entrada
         try:
@@ -384,7 +389,7 @@ class BoletoAPI(APIClientBase):
                     'API retornou 404 na emissão de boleto (comportamento não-padrão)',
                     extra={
                         'operation': 'boleto_emissao_404',
-                        'response_text': response.text[:500],
+                        'response_size': response_size,
                     },
                 )
 

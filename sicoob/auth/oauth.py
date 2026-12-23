@@ -8,6 +8,7 @@ from sicoob._credenciais import validar_client_id
 from sicoob.config import Environment, EnvironmentConfig, SicoobConfig
 from sicoob.exceptions import AutenticacaoError
 from sicoob.logging_config import get_logger
+from sicoob.resilience import SessionComTimeout
 
 
 class OAuth2Client:
@@ -61,7 +62,9 @@ class OAuth2Client:
 
         self.token_url = self.config.auth_url  # URL de autenticação OAuth2
         self.token_cache = {}  # Cache de tokens por escopo
-        self.session = requests.Session()
+        self.session = SessionComTimeout(
+            (self.config.connect_timeout, self.config.read_timeout)
+        )
 
         if self.config.require_certificate:
             if self.certificado_pfx and self.senha_pfx:

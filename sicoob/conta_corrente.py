@@ -162,7 +162,12 @@ class ContaCorrenteAPI(APIClientBase):
             }
 
             url = f'{self._get_base_url()}{self.base_path}/extrato/{mes}/{ano}'
-            response = self.session.get(url, params=params, headers=headers)
+            response = self.session.get(
+                url,
+                params=params,
+                headers=headers,
+                timeout=self._get_timeout_for_operation('extrato'),
+            )
 
             if response.status_code == 404:
                 raise ExtratoError(
@@ -222,7 +227,10 @@ class ContaCorrenteAPI(APIClientBase):
 
             url = f'{self._get_base_url()}{self.base_path}/saldo'
             response = self.session.get(
-                url, params=params, headers=self._get_headers(scope='cco_consulta')
+                url,
+                params=params,
+                headers=self._get_headers(scope='cco_consulta'),
+                timeout=self._get_timeout_for_operation('extrato'),
             )
 
             try:
@@ -285,7 +293,10 @@ class ContaCorrenteAPI(APIClientBase):
 
             url = f'{self._get_base_url()}{self.base_path}/transferencia'
             response = self.session.post(
-                url, json=payload, headers=self._get_headers(scope='cco_transferencias')
+                url,
+                json=payload,
+                headers=self._get_headers(scope='cco_transferencias'),
+                timeout=self._get_timeout_for_operation('extrato'),
             )
 
             try:

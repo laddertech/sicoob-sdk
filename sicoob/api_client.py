@@ -15,6 +15,9 @@ from sicoob.resilience import RetryConfig, create_resilient_session
 class APIClientBase:
     """Classe base para APIs do Sicoob"""
 
+    #: Operação usada para escolher o timeout padrão da sessão
+    operacao_timeout = 'default'
+
     def __init__(
         self,
         oauth_client: OAuth2Client,
@@ -27,7 +30,8 @@ class APIClientBase:
         Args:
             oauth_client: Cliente OAuth2 para autenticação
             session: Sessão HTTP existente
-            enable_resilience: Se True, habilita retry e circuit breaker (default: True)
+            enable_resilience: Se True, repete consultas que falharem (default:
+                True). Escritas (POST, PUT, PATCH, DELETE) nunca são repetidas.
             retry_config: Configuração personalizada de retry
         """
         self.oauth_client = oauth_client
@@ -56,7 +60,8 @@ class APIClientBase:
 
             # Cria nova sessão resiliente mantendo configurações da original
             resilient_session = create_resilient_session(
-                retry_config=config, timeout=getattr(session, 'timeout', (10, 30))
+                retry_config=config,
+                timeout=self._get_timeout_for_operation(self.operacao_timeout),
             )
 
             # Copia configurações importantes da sessão original

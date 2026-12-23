@@ -19,7 +19,7 @@ def test_client_init_pfx() -> None:
     """Testa a inicialização do cliente com certificado PFX"""
     with (
         patch('sicoob.auth.oauth.requests_pkcs12.Pkcs12Adapter') as mock_adapter,
-        patch('sicoob.auth.oauth.requests.Session') as mock_session,
+        patch('sicoob.auth.oauth.SessionComTimeout') as mock_session,
     ):
         mock_adapter_instance = Mock()
         mock_adapter.return_value = mock_adapter_instance
