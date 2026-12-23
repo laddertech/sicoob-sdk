@@ -40,6 +40,7 @@ from sicoob._credenciais import ler_env, validar_client_id
 from sicoob.auth import OAuth2Client
 from sicoob.config import Environment, EnvironmentConfig, SicoobConfig
 from sicoob.exceptions import CircuitBreakerOpenError, SicoobError
+from sicoob.resilience import METODOS_REPETIVEIS
 
 # Logger para debugging
 logger = logging.getLogger(__name__)
@@ -221,7 +222,7 @@ class AsyncAPIClient:
         self.request_timeout = request_timeout
         # self.logger = get_logger(__name__)  # Temporariamente comentado
 
-        # Configuração de retry
+        # Configuração de retry (vale só para consultas)
         self.retry_config = retry_config or {
             'max_tentativas': 3,  # 2 retries por padrão
             'delay_inicial': 0.5,  # Delay inicial de 500ms
@@ -546,7 +547,11 @@ class AsyncAPIClient:
         kwargs['headers'] = headers
 
         # Implementa retry com exponential backoff
+        # Só consultas se repetem: repetir uma escrita pode duplicar a operação
         max_tentativas = self.retry_config.get('max_tentativas', 3)
+        pode_repetir = method.upper() in METODOS_REPETIVEIS
+        if not pode_repetir:
+            max_tentativas = 1
         last_error = None
 
         for tentativa in range(max_tentativas):
@@ -625,7 +630,9 @@ class AsyncAPIClient:
                                     pass  # Continua para o erro padrão
 
                             # Verifica se deve fazer retry
-                            if self._should_retry(response.status, tentativa):
+                            if pode_repetir and self._should_retry(
+                                response.status, tentativa
+                            ):
                                 delay = self._calcular_delay_retry(tentativa)
                                 # Calcula requisições concorrentes ativas
                                 concurrent_active = (

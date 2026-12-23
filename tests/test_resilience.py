@@ -252,7 +252,7 @@ class TestResilientHTTPAdapter:
             with patch(
                 'requests.adapters.HTTPAdapter.send', return_value=mock_response
             ):
-                request = Mock()
+                request = Mock(method='GET')
                 response = adapter.send(request)
 
                 assert response.status_code == 200
@@ -272,7 +272,7 @@ class TestResilientHTTPAdapter:
             ]
 
             with patch('requests.adapters.HTTPAdapter.send', side_effect=responses):
-                request = Mock()
+                request = Mock(method='GET')
                 response = adapter.send(request)
 
                 assert response.status_code == 200
@@ -291,7 +291,7 @@ class TestResilientHTTPAdapter:
         http_error.response = mock_response
 
         with patch('requests.adapters.HTTPAdapter.send', side_effect=http_error):
-            request = Mock()
+            request = Mock(method='GET')
 
             with pytest.raises(HTTPError):
                 adapter.send(request)
@@ -308,7 +308,7 @@ class TestResilientHTTPAdapter:
             with patch(
                 'requests.adapters.HTTPAdapter.send', side_effect=connection_error
             ):
-                request = Mock()
+                request = Mock(method='GET')
 
                 with pytest.raises(MaxRetriesExceededError):
                     adapter.send(request)

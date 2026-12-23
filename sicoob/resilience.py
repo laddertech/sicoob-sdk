@@ -22,7 +22,7 @@ Example:
 
 import random
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from enum import Enum
 from functools import wraps
 from typing import Any, ClassVar
@@ -35,6 +35,27 @@ from sicoob.exceptions import (
     MaxRetriesExceededError,
 )
 from sicoob.logging_config import get_logger
+
+#: Métodos HTTP que podem ser repetidos sem risco: só os de consulta.
+METODOS_REPETIVEIS = frozenset({'GET', 'HEAD', 'OPTIONS'})
+
+
+class SessionComTimeout(requests.Session):
+    """Sessão que aplica ``self.timeout`` a toda chamada que não informe outro.
+
+    O ``requests`` ignora um atributo ``timeout`` na sessão: sem isto, uma
+    resposta que nunca chega prende o processo.
+    """
+
+    def __init__(self, timeout: float | tuple = (10, 30)) -> None:
+        super().__init__()
+        self.timeout = timeout
+
+    def request(self, method: Any, url: Any, **kwargs: Any) -> requests.Response:
+        """Envia a requisição com o timeout padrão da sessão"""
+        if kwargs.get('timeout') is None:
+            kwargs['timeout'] = self.timeout
+        return super().request(method, url, **kwargs)
 
 
 class CircuitBreakerState(Enum):
@@ -204,6 +225,7 @@ class RetryConfig:
         backoff_factor: float = 2.0,
         jitter: bool = True,
         retryable_errors: set[type[Exception]] | None = None,
+        retry_methods: Iterable[str] = METODOS_REPETIVEIS,
     ) -> None:
         """Configuração de retry
 
@@ -214,6 +236,8 @@ class RetryConfig:
             backoff_factor: Fator de multiplicação do backoff
             jitter: Se deve adicionar aleatoriedade ao delay
             retryable_errors: Tipos de erro que podem ser retentados
+            retry_methods: Métodos HTTP que podem ser repetidos (padrão: só
+                consultas). Incluir POST pode duplicar boletos.
         """
         self.max_retries = max_retries
         self.base_delay = base_delay
@@ -221,6 +245,11 @@ class RetryConfig:
         self.backoff_factor = backoff_factor
         self.jitter = jitter
         self.retryable_errors = retryable_errors or set(RetryableErrors.NETWORK_ERRORS)
+        self.retry_methods = frozenset(m.upper() for m in retry_methods)
+
+    def can_retry_method(self, method: str | None) -> bool:
+        """Indica se uma requisição com este método pode ser repetida"""
+        return (method or '').upper() in self.retry_methods
 
     def calculate_delay(self, attempt: int) -> float:
         """Calcula delay para uma tentativa específica"""
@@ -248,14 +277,26 @@ class ResilientHTTPAdapter(HTTPAdapter):
         self.retry_config = retry_config
         self.logger = get_logger(__name__)
 
+    def _enviar(self, request: Any, **kwargs: Any) -> requests.Response:
+        """Faz um único envio"""
+        return super().send(request, **kwargs)
+
     def send(self, request: Any, **kwargs: Any) -> requests.Response:
-        """Envia requisição com retry automático"""
+        """Envia a requisição, repetindo só os métodos de ``retry_methods``.
+
+        Os demais métodos (emissão, baixa, transferência...) saem uma vez só:
+        a falha não prova que o banco não processou o pedido, e repetir pode
+        duplicar a operação. A resposta ou o erro original vai para quem chamou.
+        """
+        if not self.retry_config.can_retry_method(request.method):
+            return self._enviar(request, **kwargs)
+
         attempt = 0
         last_exception = None
 
         while attempt <= self.retry_config.max_retries:
             try:
-                response = super().send(request, **kwargs)
+                response = self._enviar(request, **kwargs)
 
                 # Verifica se status indica erro temporário
                 if response.status_code in RetryableErrors.TEMPORARY_HTTP_ERRORS:
@@ -330,65 +371,9 @@ class ResilientPKCS12Adapter(ResilientHTTPAdapter):
         # apenas o ssl_context. Por isso, mantemos a referência completa.
         self.pkcs12_adapter = pkcs12_adapter
 
-    def send(self, request: Any, **kwargs: Any) -> requests.Response:
-        """Envia requisição com retry automático preservando autenticação PKCS12"""
-        attempt = 0
-        last_exception = None
-
-        while attempt <= self.retry_config.max_retries:
-            try:
-                # Usa o adaptador PKCS12 original para enviar a requisição
-                response = self.pkcs12_adapter.send(request, **kwargs)
-
-                # Verifica se status indica erro temporário
-                if response.status_code in RetryableErrors.TEMPORARY_HTTP_ERRORS:
-                    raise requests.exceptions.HTTPError(
-                        f'Erro HTTP temporário: {response.status_code}',
-                        response=response,
-                    )
-
-                return response
-
-            except Exception as e:
-                last_exception = e
-
-                # Se é erro permanente, não tenta novamente
-                if RetryableErrors.is_permanent_error(e):
-                    self.logger.info(
-                        f'Erro permanente detectado, não tentando novamente: {e}',
-                        extra={'operation': 'permanent_error_no_retry'},
-                    )
-                    raise
-
-                # Se não é retentável ou já tentou todas as vezes
-                if (
-                    not RetryableErrors.is_retryable_error(e)
-                    or attempt >= self.retry_config.max_retries
-                ):
-                    break
-
-                delay = self.retry_config.calculate_delay(attempt)
-
-                self.logger.warning(
-                    f'Tentativa {attempt + 1}/{self.retry_config.max_retries + 1} falhou: {e}. '
-                    f'Tentando novamente em {delay:.2f}s',
-                    extra={
-                        'operation': 'retry_attempt_pkcs12',
-                        'attempt': attempt + 1,
-                        'max_retries': self.retry_config.max_retries + 1,
-                        'delay': delay,
-                        'error': str(e),
-                    },
-                )
-
-                time.sleep(delay)
-                attempt += 1
-
-        # Se chegou aqui, todas as tentativas falharam
-        raise MaxRetriesExceededError(
-            f'Máximo de {self.retry_config.max_retries} tentativas excedido com PKCS12. '
-            f'Último erro: {last_exception}'
-        ) from last_exception
+    def _enviar(self, request: Any, **kwargs: Any) -> requests.Response:
+        """Faz um único envio pelo adaptador PKCS12 original"""
+        return self.pkcs12_adapter.send(request, **kwargs)
 
 
 # Global circuit breakers por endpoint
@@ -417,7 +402,7 @@ def create_resilient_session(
     Returns:
         Sessão HTTP configurada com resiliência
     """
-    session = requests.Session()
+    session = SessionComTimeout(timeout)
 
     # Configuração padrão de retry
     if retry_config is None:
@@ -427,9 +412,6 @@ def create_resilient_session(
     adapter = ResilientHTTPAdapter(retry_config)
     session.mount('http://', adapter)
     session.mount('https://', adapter)
-
-    # Timeout padrão
-    session.timeout = timeout
 
     return session
 
