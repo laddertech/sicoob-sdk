@@ -1390,7 +1390,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "aiofiles", specifier = ">=24.0.0" },
-    { name = "aiohttp", specifier = ">=3.8.0" },
+    { name = "aiohttp", specifier = ">=3.11.0" },
     { name = "build", marker = "extra == 'dev'", specifier = ">=1.2.2.post1" },
     { name = "cryptography", specifier = ">=41.0.0" },
     { name = "pypix-api", specifier = ">=0.14.0,<1.0" },

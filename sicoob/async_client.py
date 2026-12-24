@@ -34,7 +34,13 @@ from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
-from aiohttp import ClientSession, ClientTimeout, TCPConnector
+from aiohttp import (
+    ClientOSError,
+    ClientSession,
+    ClientTimeout,
+    ServerDisconnectedError,
+    TCPConnector,
+)
 
 from sicoob._credenciais import ler_env, validar_client_id
 from sicoob.auth import OAuth2Client
@@ -183,6 +189,16 @@ class AsyncCircuitBreaker:
         self.half_open_calls = 0
 
 
+def _desligar_reenvio_do_aiohttp(session: ClientSession) -> None:
+    """Impede o aiohttp de reenviar PUT e DELETE quando a conexão cai.
+
+    O banco pode ter processado o primeiro envio. O aiohttp não tem opção
+    pública para isto; ``tests/test_envio_unico.py`` acusa se o atributo mudar.
+    Consultas continuam repetidas por ``AsyncAPIClient._make_request``.
+    """
+    session._retry_connection = False
+
+
 class AsyncAPIClient:
     """Cliente base para requisições HTTP assíncronas."""
 
@@ -199,7 +215,8 @@ class AsyncAPIClient:
 
         Args:
             oauth_client: Cliente OAuth2 para autenticação
-            session: Sessão aiohttp existente (opcional)
+            session: Sessão aiohttp existente (opcional). O reenvio automático
+                do aiohttp é desligado nela.
             max_concurrent_requests: Limite de requisições concorrentes
             request_timeout: Timeout padrão para requisições em segundos
             retry_config: Configuração de retry automático (opcional)
@@ -242,6 +259,8 @@ class AsyncAPIClient:
         # Semáforo para limitar requisições concorrentes
         self._semaphore = asyncio.Semaphore(max_concurrent_requests)
         self._session = session
+        if session is not None:
+            _desligar_reenvio_do_aiohttp(session)
         self._owned_session = session is None
 
         # Arquivos temporários de certificado (para limpeza posterior)
@@ -403,6 +422,7 @@ class AsyncAPIClient:
             self._session = ClientSession(
                 connector=connector, timeout=timeout, raise_for_status=False
             )
+            _desligar_reenvio_do_aiohttp(self._session)
 
     @property
     def config(self) -> EnvironmentConfig:
@@ -715,6 +735,14 @@ class AsyncAPIClient:
                         continue
                     # self.logger.error(f'Timeout na requisição assíncrona')  # Temporariamente comentado
                     raise SicoobError(f'Timeout na requisição para {url}') from e
+
+                except (ClientOSError, ServerDisconnectedError) as e:
+                    # Conexão caiu: só consulta chega aqui com tentativa sobrando
+                    last_error = e
+                    if tentativa < max_tentativas - 1:
+                        await asyncio.sleep(self._calcular_delay_retry(tentativa))
+                        continue
+                    raise SicoobError(f'Erro na requisição assíncrona: {e!s}') from e
 
                 except SicoobError:
                     # Relança SicoobError sem wrapping

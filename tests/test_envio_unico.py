@@ -14,6 +14,7 @@ from unittest.mock import Mock, patch
 import pytest
 import requests
 
+from sicoob.async_boleto import AsyncBoletoAPI
 from sicoob.async_client import AsyncAPIClient
 from sicoob.auth import OAuth2Client
 from sicoob.boleto import BoletoAPI
@@ -22,6 +23,7 @@ from sicoob.conta_corrente import ContaCorrenteAPI
 from sicoob.exceptions import (
     BoletoBaixaError,
     BoletoEmissaoError,
+    BoletoError,
     MaxRetriesExceededError,
     SicoobError,
 )
@@ -237,9 +239,10 @@ def test_tempo_limite_da_chamada_prevalece(oauth):
 
 
 @pytest.mark.parametrize(
-    ('metodo', 'envios'), [('POST', 1), ('PUT', 1), ('PATCH', 1), ('GET', 3)]
+    ('metodo', 'envios'),
+    [('POST', 1), ('PUT', 1), ('PATCH', 1), ('DELETE', 1), ('GET', 3)],
 )
-@pytest.mark.parametrize('falha', [503, 'trava'])
+@pytest.mark.parametrize('falha', [503, 'trava', 'derruba'])
 @pytest.mark.asyncio
 async def test_cliente_assincrono(banco, oauth, metodo, envios, falha):
     import aiohttp
@@ -256,6 +259,21 @@ async def test_cliente_assincrono(banco, oauth, metodo, envios, falha):
     finally:
         await sessao.close()
     assert banco.recebidas == {metodo: envios}
+
+
+@pytest.mark.parametrize(('nosso_numero', 'metodo'), [(None, 'POST'), ('123', 'PUT')])
+@pytest.mark.asyncio
+async def test_emissao_assincrona_com_sessao_da_biblioteca(
+    banco, oauth, nosso_numero, metodo
+):
+    # o aiohttp reenvia PUT e DELETE sozinho quando a conexão cai
+    async with AsyncAPIClient(oauth) as cliente:
+        with (
+            patch.object(cliente, '_get_headers', return_value={}),
+            pytest.raises(BoletoError),
+        ):
+            await AsyncBoletoAPI(cliente).emitir_boleto(BOLETO, nosso_numero)
+    assert banco.recebidas == {metodo: 1}
 
 
 def test_resposta_404_nao_vai_para_o_log(banco, oauth, caplog):
