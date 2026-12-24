@@ -19,6 +19,10 @@ Correções
   duplicado. Agora só consultas (``GET``, ``HEAD``, ``OPTIONS``) se repetem, no
   cliente síncrono e no assíncrono. Quem usa ``RetryConfig`` diretamente pode
   mudar isso em ``retry_methods``.
+* No cliente assíncrono, o reenvio de ``PUT`` e ``DELETE`` que o próprio
+  ``aiohttp`` faz quando a conexão cai também foi desligado, inclusive na sessão
+  passada em ``session``. Exige ``aiohttp>=3.11.0``, a primeira versão que permite
+  desligá-lo. Consultas cuja conexão cai passam a seguir ``max_tentativas``.
 * O tempo limite configurado passa a valer: o ``requests`` ignorava o atributo
   da sessão, e emissão, consulta, baixa, conta corrente e token podiam esperar
   para sempre. Boletos usam ``boleto_timeout``, conta corrente
